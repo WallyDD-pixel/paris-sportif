@@ -1,0 +1,8 @@
+{
+  "api_key": "VOTRE_CLE_THE_ODDS_API_ICI",
+  "rapidapi_key": "VOTRE_CLE_RAPIDAPI_ICI",
+  "default_sport": "soccer",
+  "regions": ["us", "uk", "eu"],
+  "auto_refresh_interval": 300
+}
+
