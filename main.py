@@ -21,6 +21,7 @@ from cache_manager import CacheManager
 from stats_manager import StatsManager
 from competition_filter import CompetitionFilter
 from daily_archive_manager import DailyArchiveManager
+from combo_manager import ComboManager
 
 
 class ModernBettingBot:
@@ -81,7 +82,8 @@ class ModernBettingBot:
         self.cache_manager = CacheManager()
         self.stats_manager = StatsManager()
         self.comp_filter = CompetitionFilter()
-        self.archive_manager = DailyArchiveManager()
+        self.archive_manager = DailyArchiveManager('data/daily_archives.json')
+        self.combo_manager = ComboManager('data/combos.json')
         self.score_fetcher = ScoreFetcher(rapidapi_key=rapidapi_key)
         self.live_updater = LiveScoreUpdater(self.data_manager, self.score_fetcher)
         self.auto_fetcher = AutoScoreFetcher(cache_manager=self.cache_manager)
@@ -197,6 +199,7 @@ class ModernBettingBot:
         
         # Onglets
         self.create_dashboard_tab_modern()
+        self.create_combos_tab_modern()  # NOUVEAU : Onglet Combinés
         self.create_daily_archives_tab_modern()
         self.create_api_tab_modern()
         self.create_history_tab_modern()
@@ -732,6 +735,132 @@ class ModernBettingBot:
         ttk.Button(matches_frame, text="➕ Ajouter les Matchs Sélectionnés",
                   command=self.add_selected_matches, style='Success.TButton').pack(pady=10)
     
+    def create_combos_tab_modern(self):
+        """Crée l'onglet Combinés pour les paris multiples."""
+        frame = tk.Frame(self.notebook, bg=self.COLORS['bg_main'])
+        self.notebook.add(frame, text="🎰 Combinés")
+        
+        # Canvas et scrollbar
+        canvas = tk.Canvas(frame, bg=self.COLORS['bg_main'], highlightthickness=0)
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
+        scrollable_frame = tk.Frame(canvas, bg=self.COLORS['bg_main'])
+        
+        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        
+        # Section 1 : Matchs Disponibles pour Combiné
+        matchs_card = self.create_card(scrollable_frame, "🎯 Sélection des Matchs")
+        matchs_content = tk.Frame(matchs_card, bg=self.COLORS['bg_card'])
+        matchs_content.pack(fill=tk.BOTH, expand=True, padx=20, pady=15)
+        
+        # Liste des matchs disponibles (checkboxes)
+        columns = ("✓", "Match", "Compétition", "Prédiction", "Cote", "Heure")
+        self.combo_matches_tree = ttk.Treeview(matchs_content, columns=columns, show="tree headings",
+                                               style="Modern.Treeview", height=10)
+        
+        col_widths = {"✓": 40, "Match": 250, "Compétition": 180, "Prédiction": 100, "Cote": 80, "Heure": 100}
+        for col in columns:
+            self.combo_matches_tree.heading(col, text=col)
+            self.combo_matches_tree.column(col, width=col_widths.get(col, 100))
+        
+        combo_scrollbar = ttk.Scrollbar(matchs_content, orient="vertical", command=self.combo_matches_tree.yview)
+        self.combo_matches_tree.configure(yscrollcommand=combo_scrollbar.set)
+        
+        self.combo_matches_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        combo_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        # Boutons
+        buttons_frame = tk.Frame(matchs_content, bg=self.COLORS['bg_card'])
+        buttons_frame.pack(fill=tk.X, pady=(10, 0))
+        
+        tk.Button(buttons_frame, text="🔄 Charger Matchs du Jour", command=self.load_matches_for_combo,
+                 bg=self.COLORS['primary'], fg='white', font=('Segoe UI', 10, 'bold'),
+                 relief=tk.FLAT, padx=20, pady=8, cursor='hand2').pack(side=tk.LEFT, padx=5)
+        
+        tk.Button(buttons_frame, text="🤖 Générer Meilleur Combiné", command=self.generate_best_combo,
+                 bg=self.COLORS['accent'], fg='white', font=('Segoe UI', 10, 'bold'),
+                 relief=tk.FLAT, padx=20, pady=8, cursor='hand2').pack(side=tk.LEFT, padx=5)
+        
+        tk.Button(buttons_frame, text="➕ Créer Combiné", command=self.create_combo_bet,
+                 bg=self.COLORS['success'], fg='white', font=('Segoe UI', 10, 'bold'),
+                 relief=tk.FLAT, padx=20, pady=8, cursor='hand2').pack(side=tk.LEFT, padx=5)
+        
+        # Section 2 : Combinés Créés
+        combos_card = self.create_card(scrollable_frame, "💰 Mes Combinés")
+        combos_content = tk.Frame(combos_card, bg=self.COLORS['bg_card'])
+        combos_content.pack(fill=tk.BOTH, expand=True, padx=20, pady=15)
+        
+        # Statistiques du combiné en cours
+        self.combo_stats_frame = tk.Frame(combos_content, bg=self.COLORS['bg_card'])
+        self.combo_stats_frame.pack(fill=tk.X, pady=(0, 15))
+        
+        stats_title = tk.Label(self.combo_stats_frame, text="📊 Combiné en Cours",
+                              font=('Segoe UI', 14, 'bold'), bg=self.COLORS['bg_card'],
+                              fg=self.COLORS['text_primary'])
+        stats_title.pack(anchor='w', pady=(0, 10))
+        
+        # Cartes de métriques du combiné
+        combo_metrics = tk.Frame(self.combo_stats_frame, bg=self.COLORS['bg_card'])
+        combo_metrics.pack(fill=tk.X)
+        
+        self.create_metric_card(combo_metrics, "🎯 Matchs", "0", "Sélectionnés", self.COLORS['info'], 'combo_count')
+        self.create_metric_card(combo_metrics, "💰 Cote", "1.00", "Totale", self.COLORS['primary'], 'combo_odds')
+        self.create_metric_card(combo_metrics, "💵 Mise", "0€", "Recommandée", self.COLORS['warning'], 'combo_stake')
+        self.create_metric_card(combo_metrics, "🏆 Gain", "0€", "Potentiel", self.COLORS['success'], 'combo_win')
+        
+        # Configuration du combiné
+        config_frame = tk.Frame(combos_content, bg=self.COLORS['bg_card'])
+        config_frame.pack(fill=tk.X, pady=(15, 0))
+        
+        tk.Label(config_frame, text="💵 Mise (€):", bg=self.COLORS['bg_card'],
+                fg=self.COLORS['text_primary'], font=('Segoe UI', 10, 'bold')).pack(side=tk.LEFT, padx=5)
+        
+        self.combo_stake_entry = tk.Entry(config_frame, width=15, bg='#334155', fg='white',
+                                          insertbackground='white', font=('Segoe UI', 10))
+        self.combo_stake_entry.insert(0, "10")
+        self.combo_stake_entry.pack(side=tk.LEFT, padx=5)
+        self.combo_stake_entry.bind('<KeyRelease>', lambda e: self.update_combo_stats())
+        
+        tk.Button(config_frame, text="💾 Sauvegarder Combiné", command=self.save_combo,
+                 bg=self.COLORS['accent'], fg='white', font=('Segoe UI', 10, 'bold'),
+                 relief=tk.FLAT, padx=20, pady=8, cursor='hand2').pack(side=tk.LEFT, padx=10)
+        
+        # Tableau des combinés sauvegardés
+        saved_card = self.create_card(scrollable_frame, "📋 Combinés Sauvegardés")
+        saved_content = tk.Frame(saved_card, bg=self.COLORS['bg_card'])
+        saved_content.pack(fill=tk.BOTH, expand=True, padx=20, pady=15)
+        
+        columns = ("ID", "Date", "Matchs", "Cote Totale", "Mise", "Gain Potentiel", "Statut")
+        self.saved_combos_tree = ttk.Treeview(saved_content, columns=columns, show="headings",
+                                             style="Modern.Treeview", height=10)
+        
+        col_widths = {"ID": 50, "Date": 120, "Matchs": 80, "Cote Totale": 100, 
+                     "Mise": 80, "Gain Potentiel": 120, "Statut": 150}
+        for col in columns:
+            self.saved_combos_tree.heading(col, text=col)
+            self.saved_combos_tree.column(col, width=col_widths.get(col, 100), anchor='center')
+        
+        saved_scrollbar = ttk.Scrollbar(saved_content, orient="vertical", command=self.saved_combos_tree.yview)
+        self.saved_combos_tree.configure(yscrollcommand=saved_scrollbar.set)
+        
+        self.saved_combos_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        saved_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        # Tags de couleur
+        self.saved_combos_tree.tag_configure('won', background='#10b981', foreground='white')
+        self.saved_combos_tree.tag_configure('lost', background='#ef4444', foreground='white')
+        self.saved_combos_tree.tag_configure('pending', background='#3b82f6', foreground='white')
+        
+        # Initialiser la liste des matchs sélectionnés
+        self.selected_combo_matches = []
+        
+        # Charger les combinés sauvegardés
+        self.refresh_saved_combos()
+    
     def create_daily_archives_tab_modern(self):
         """Crée l'onglet Mes Journées avec l'historique des journées."""
         frame = tk.Frame(self.notebook, bg=self.COLORS['bg_main'])
@@ -773,10 +902,17 @@ class ModernBettingBot:
         self.create_metric_card(metrics_container, "✅ Précision", "0%", "Globale", self.COLORS['success'], 'arch_accuracy')
         self.create_metric_card(metrics_container, "🏆 Meilleur", "-", "Jour", self.COLORS['warning'], 'arch_best')
         
-        # Bouton actualiser
-        tk.Button(header_content, text="🔄 Actualiser", command=self.refresh_archives,
+        # Boutons
+        buttons_frame = tk.Frame(header_content, bg=self.COLORS['bg_card'])
+        buttons_frame.pack(pady=(10, 0))
+        
+        tk.Button(buttons_frame, text="🔄 Actualiser", command=self.refresh_archives,
                  bg=self.COLORS['primary'], fg='white', font=('Segoe UI', 10, 'bold'),
-                 relief=tk.FLAT, padx=20, pady=8, cursor='hand2').pack(pady=(10, 0))
+                 relief=tk.FLAT, padx=20, pady=8, cursor='hand2').pack(side=tk.LEFT, padx=5)
+        
+        tk.Button(buttons_frame, text="🗂️ Archiver Journées Passées", command=self.force_archive_past_days,
+                 bg=self.COLORS['success'], fg='white', font=('Segoe UI', 10, 'bold'),
+                 relief=tk.FLAT, padx=20, pady=8, cursor='hand2').pack(side=tk.LEFT, padx=5)
         
         # Tableau des journées
         archives_card = self.create_card(scrollable_frame, "📋 Liste des Journées")
@@ -979,6 +1115,13 @@ class ModernBettingBot:
             self.update_statistics()
             self.update_metrics()
             
+            # Archiver automatiquement les journées passées au démarrage
+            self.root.after(0, lambda: self.status_label.config(text="🗂️ Archivage automatique des journées passées..."))
+            archived_days = self.auto_archive_past_days()
+            if archived_days > 0:
+                self.root.after(0, lambda: self.refresh_archives())
+                self.root.after(0, lambda: self.status_label.config(text=f"✅ {archived_days} journée(s) archivée(s)"))
+            
             # Attendre un peu puis récupérer les scores automatiquement
             import time
             time.sleep(2)
@@ -1089,9 +1232,142 @@ class ModernBettingBot:
             traceback.print_exc()
     
     def filter_predictions(self, event=None):
-        """Filtre les prédictions selon la recherche."""
+        """Filtre les prédictions selon la recherche (nom d'équipe ou compétition)."""
         search_term = self.search_entry.get().lower()
-        # TODO: Implémenter le filtrage
+        
+        # Vider le tableau
+        for item in self.predictions_tree.get_children():
+            self.predictions_tree.delete(item)
+        
+        # Récupérer toutes les prédictions
+        all_predictions = self.predictor.get_all_predictions_with_results()
+        
+        from datetime import datetime
+        today = datetime.now().strftime('%Y-%m-%d')
+        
+        # Filtrer par date (aujourd'hui) ET par recherche
+        predictions = []
+        for pred in all_predictions:
+            match = pred['match_data']
+            match_date = match.get('date', '')[:10] if match.get('date') else None
+            
+            # Filtre 1 : Seulement aujourd'hui
+            if match_date != today:
+                continue
+            
+            # Filtre 2 : Recherche par nom d'équipe ou compétition
+            if search_term:
+                match_str = f"{match['equipe_domicile']} vs {match['equipe_exterieur']}".lower()
+                competition = match.get('competition', '').lower()
+                
+                if search_term not in match_str and search_term not in competition:
+                    continue
+            
+            predictions.append(pred)
+        
+        # TRIER par date/heure (les plus proches en premier)
+        predictions.sort(key=lambda p: p['match_data'].get('date', '9999-12-31'))
+        
+        # Réafficher les prédictions filtrées
+        for pred in predictions:
+            match = pred['match_data']
+            match_str = f"{match['equipe_domicile']} vs {match['equipe_exterieur']}"
+            prediction = pred['prediction']
+            pred_result = prediction.get('prediction', 'N/A')
+            confidence = prediction.get('confidence', 0)
+            confidence_str = f"{confidence:.1%}"
+            
+            # Score et résultat
+            score_str = "-"
+            result_str = "-"
+            is_in_progress = False
+            is_finished = False
+            
+            if match.get('score_domicile') is not None and match.get('score_exterieur') is not None:
+                score_domicile = match.get('score_domicile', 0)
+                score_exterieur = match.get('score_exterieur', 0)
+                
+                if match.get('completed') == False:
+                    is_in_progress = True
+                    score_str = f"{score_domicile}-{score_exterieur} 🔴 LIVE"
+                    result_str = "🔴 EN COURS"
+                else:
+                    is_finished = True
+                    score_str = f"{score_domicile}-{score_exterieur}"
+                    
+                    if score_domicile > score_exterieur:
+                        result_str = 'Domicile'
+                    elif score_domicile < score_exterieur:
+                        result_str = 'Extérieur'
+                    else:
+                        result_str = 'Nul'
+            
+            if pred.get('resultat_reel'):
+                is_finished = True
+                is_in_progress = False
+                score_domicile = pred.get('score_domicile', 0)
+                score_exterieur = pred.get('score_exterieur', 0)
+                score_str = f"{score_domicile}-{score_exterieur}"
+                
+                resultat_mapping = {'D': 'Domicile', 'N': 'Nul', 'E': 'Extérieur'}
+                result_str = resultat_mapping.get(pred.get('resultat_reel'), pred.get('resultat_reel', '-'))
+            
+            # Tag de couleur
+            if is_in_progress:
+                tag = 'match_in_progress'
+            elif is_finished and pred.get('prediction_correcte') is not None:
+                tag = 'prediction_correct' if pred.get('prediction_correcte') else 'prediction_incorrect'
+            else:
+                best_bet = pred.get('best_bet')
+                if best_bet:
+                    ev = best_bet.get('valeur_attendue', 0)
+                    tag = 'upcoming_high' if ev > 0.15 else 'upcoming_medium' if ev > 0.05 else 'upcoming_low'
+                else:
+                    tag = 'upcoming_low'
+            
+            # Pari recommandé - UTILISER LES COTES DU MATCH DIRECTEMENT
+            if pred_result == 'D':
+                bet_type = 'Domicile'
+                cote_value = match.get('cote_domicile', 0)
+            elif pred_result == 'N':
+                bet_type = 'Nul'
+                cote_value = match.get('cote_nul', 0)
+            elif pred_result == 'E':
+                bet_type = 'Extérieur'
+                cote_value = match.get('cote_exterieur', 0)
+            else:
+                bet_type = 'Aucun'
+                cote_value = 0
+            
+            cote = f"{cote_value:.2f}" if cote_value > 0 else "-"
+            
+            # EV
+            best_bet = pred.get('best_bet')
+            if best_bet:
+                ev = best_bet.get('valeur_attendue', 0)
+                ev_str = f"{ev:.1%}"
+            else:
+                ev_str = "-"
+            
+            # Date avec heure
+            date_raw = match.get('date', '')
+            if date_raw:
+                try:
+                    from datetime import datetime, timedelta
+                    dt_utc = datetime.fromisoformat(date_raw.replace('Z', '+00:00'))
+                    dt_paris = dt_utc + timedelta(hours=1)
+                    date_str = dt_paris.strftime('%d/%m %H:%M')
+                except:
+                    date_str = date_raw[:10]
+            else:
+                date_str = 'N/A'
+            
+            bookmaker = ', '.join(match.get('bookmakers', {}).get('home', [])[:1]) or 'N/A'
+            
+            self.predictions_tree.insert("", tk.END, values=(
+                match_str, match.get('competition', 'N/A'), date_str, pred_result,
+                confidence_str, score_str, result_str, bet_type, cote, ev_str, bookmaker
+            ), tags=(tag,))
     
     def show_quick_stats(self):
         """Affiche des statistiques rapides."""
@@ -1161,8 +1437,114 @@ class ModernBettingBot:
         if self.bookmaker_unibet.get() or self.bookmaker_betclic.get() or self.bookmaker_winamax.get():
             self.bookmaker_all.set(False)
     
+    def auto_archive_past_days(self):
+        """Archive automatiquement toutes les journées passées."""
+        from datetime import datetime
+        from collections import defaultdict
+        
+        today = datetime.now().strftime('%Y-%m-%d')
+        
+        # Entraîner le modèle avec les matchs terminés
+        print(">> Entrainement du modele ML...")
+        try:
+            completed_matches = [m for m in self.data_manager.get_all_matches() 
+                               if m.get('completed') and m.get('resultat')]
+            if len(completed_matches) >= 10:
+                self.ml_model.train(completed_matches)
+                print(f">> Modele entraine avec {len(completed_matches)} matchs")
+            else:
+                print(f">> Pas assez de matchs termines ({len(completed_matches)}) pour entrainer le modele")
+        except Exception as e:
+            print(f">> ERREUR entrainement modele: {e}")
+        
+        # Récupérer TOUS les matchs (avec les prédictions déjà stockées)
+        all_matches = self.data_manager.get_all_matches()
+        
+        # Grouper les matchs par date (LES PRÉDICTIONS SONT DÉJÀ DANS LES MATCHS)
+        matches_by_date = defaultdict(list)
+        for match in all_matches:
+            match_date = match.get('date', '')[:10] if match.get('date') else None
+            if match_date and match_date < today:  # Seulement les dates passées (pas aujourd'hui)
+                matches_by_date[match_date].append(match)
+        
+        archived_count = 0
+        
+        # Archiver chaque journée passée
+        for date, matches in sorted(matches_by_date.items()):
+            # Vérifier si cette date n'est pas déjà archivée
+            existing_archive = self.archive_manager.get_archive_by_date(date)
+            
+            # Si pas d'archive, ou si l'archive existe mais a moins de matchs terminés (mise à jour)
+            completed_matches = [m for m in matches if m.get('completed', False)]
+            
+            if not existing_archive or (existing_archive and 
+                len(completed_matches) > existing_archive.get('completed_matches', 0)):
+                
+                # Archiver cette journée
+                try:
+                    stats = self.archive_manager.archive_current_day(matches, date)
+                    archived_count += 1
+                    print(f">> Journee du {date} archivee : {stats['total_matches']} matchs, "
+                          f"{stats['completed']} termines, {stats['accuracy']:.1f}% precision")
+                except Exception as e:
+                    print(f">> ERREUR archivage {date}: {e}")
+        
+        return archived_count
+    
+    def force_archive_past_days(self):
+        """Force l'archivage manuel des journées passées avec interface."""
+        from tkinter import messagebox
+        
+        response = messagebox.askyesno(
+            "🗂️ Archiver Journées Passées",
+            "Archiver automatiquement toutes les journées passées ?\n\n"
+            "✅ Archive tous les matchs terminés\n"
+            "✅ Calcule les statistiques\n"
+            "✅ Nettoie le dashboard\n\n"
+            "Continuer ?"
+        )
+        
+        if not response:
+            return
+        
+        self.status_label.config(text="🗂️ Archivage en cours...")
+        self.root.update()
+        
+        def archive_thread():
+            try:
+                archived_count = self.auto_archive_past_days()
+                
+                self.root.after(0, lambda: self.refresh_archives())
+                self.root.after(0, lambda: self.refresh_predictions())
+                self.root.after(0, lambda: self.update_metrics())
+                
+                if archived_count > 0:
+                    self.root.after(0, lambda: messagebox.showinfo(
+                        "✅ Archivage Terminé",
+                        f"🗂️ {archived_count} journée(s) archivée(s) avec succès !\n\n"
+                        f"📅 Consultez l'onglet 'Mes Journées' pour voir l'historique."
+                    ))
+                    self.root.after(0, lambda: self.status_label.config(text=f"✅ {archived_count} journée(s) archivée(s)"))
+                else:
+                    self.root.after(0, lambda: messagebox.showinfo(
+                        "ℹ️ Aucune Journée à Archiver",
+                        "Aucune journée passée à archiver.\n\n"
+                        "Les journées déjà archivées ne sont pas dupliquées."
+                    ))
+                    self.root.after(0, lambda: self.status_label.config(text="ℹ️ Rien à archiver"))
+            except Exception as e:
+                self.root.after(0, lambda: messagebox.showerror(
+                    "❌ Erreur",
+                    f"Erreur lors de l'archivage:\n{str(e)}"
+                ))
+                self.root.after(0, lambda: self.status_label.config(text="❌ Erreur d'archivage"))
+        
+        import threading
+        thread = threading.Thread(target=archive_thread, daemon=True)
+        thread.start()
+    
     def fetch_matches_tomorrow(self):
-        """Récupère les matchs de DEMAIN (filtré ESPN seulement)."""
+        """Récupère les matchs de DEMAIN (TOUS les matchs disponibles)."""
         if not self.api_manager.api_key:
             messagebox.showerror("Erreur", "Veuillez configurer votre clé API d'abord")
             return
@@ -1182,17 +1564,17 @@ class ModernBettingBot:
                 f"📅 {len(today_matches)} match(s) d'aujourd'hui ({today}) vont être archivés\n"
                 f"dans l'onglet '📅 Mes Journées'.\n\n"
                 f"📥 Les matchs de DEMAIN ({tomorrow}) seront ajoutés au Dashboard.\n\n"
-                f"✅ Filtre automatique : Seulement ESPN\n"
-                f"✅ Scores automatiques garantis\n\n"
+                f"✅ TOUS les matchs disponibles\n"
+                f"⚠️ Certains scores peuvent nécessiter un ajout manuel\n\n"
                 f"Continuer ?"
             )
         else:
             response = messagebox.askyesno(
                 "📅 Matchs de DEMAIN",
                 f"Récupérer les matchs de DEMAIN ({tomorrow}) ?\n\n"
-                f"✅ Filtre automatique : Seulement les compétitions ESPN\n"
-                f"✅ Scores automatiques garantis\n"
-                f"✅ Idéal pour préparer vos paris\n\n"
+                f"✅ TOUS les matchs disponibles\n"
+                f"✅ Prédictions ML automatiques\n"
+                f"⚠️ Certains scores peuvent nécessiter un ajout manuel\n\n"
                 f"Continuer ?"
             )
         
@@ -1234,8 +1616,9 @@ class ModernBettingBot:
         response = messagebox.askyesno(
             "📅 Matchs 3 Prochains Jours",
             f"Récupérer les matchs des 3 prochains jours ?\n\n"
-            f"✅ Filtre automatique : Seulement ESPN\n"
-            f"✅ Planifiez vos paris à l'avance\n\n"
+            f"✅ TOUS les matchs disponibles\n"
+            f"✅ Planifiez vos paris à l'avance\n"
+            f"⚠️ Certains scores peuvent nécessiter un ajout manuel\n\n"
             f"Continuer ?"
         )
         
@@ -1287,9 +1670,8 @@ class ModernBettingBot:
                     for match in matches:
                         match_date = match.get('date', '')[:10] if match.get('date') else None
                         if match_date == target_date:
-                            # Vérifier si la compétition est couverte par ESPN
-                            if self.comp_filter.is_covered(match.get('competition', '')):
-                                filtered_matches.append(match)
+                            # PLUS DE FILTRE ESPN - On prend TOUS les matchs
+                            filtered_matches.append(match)
                     
                     if filtered_matches:
                         # Sauvegarder et afficher
@@ -1300,10 +1682,9 @@ class ModernBettingBot:
                     else:
                         self.root.after(0, lambda: messagebox.showinfo(
                             "Info",
-                            f"Aucun match ESPN trouvé pour {label} ({target_date}).\n\n"
-                            f"Les matchs disponibles sont dans des compétitions non couvertes."))
+                            f"Aucun match trouvé pour {label} ({target_date})."))
                         self.root.after(0, lambda: self.status_label.config(
-                            text=f"ℹ️ Aucun match ESPN pour {label}"))
+                            text=f"ℹ️ Aucun match pour {label}"))
                 else:
                     self.root.after(0, lambda: messagebox.showinfo(
                         "Info", f"Aucun match trouvé pour {label}"))
@@ -1394,7 +1775,21 @@ class ModernBettingBot:
         
         for match in all_matches_sorted:
             match_str = f"{match['equipe_domicile']} vs {match['equipe_exterieur']}"
-            date_str = match.get('date', 'N/A')[:10] if match.get('date') else 'N/A'
+            
+            # Formater la date avec l'HEURE (convertie en heure de Paris)
+            date_raw = match.get('date', '')
+            if date_raw:
+                try:
+                    from datetime import datetime, timedelta
+                    dt_utc = datetime.fromisoformat(date_raw.replace('Z', '+00:00'))
+                    # Convertir en heure de Paris (UTC+1)
+                    dt_paris = dt_utc + timedelta(hours=1)
+                    date_str = dt_paris.strftime('%d/%m %H:%M')
+                except:
+                    date_str = date_raw[:10]
+            else:
+                date_str = 'N/A'
+            
             bookmakers = ', '.join(match.get('bookmakers', {}).get('home', [])[:2]) if match.get('bookmakers', {}).get('home') else 'N/A'
             
             competition = match.get('competition', 'N/A')
@@ -1508,109 +1903,19 @@ class ModernBettingBot:
             messagebox.showerror("Erreur", str(e))
     
     def refresh_predictions(self):
-        for item in self.predictions_tree.get_children():
-            self.predictions_tree.delete(item)
-        
-        # Utiliser la nouvelle méthode qui inclut les résultats
+        """Rafraîchit l'affichage des prédictions et sauvegarde."""
+        # Récupérer toutes les prédictions
         all_predictions = self.predictor.get_all_predictions_with_results()
         
-        # FILTRER pour afficher SEULEMENT les matchs d'AUJOURD'HUI
-        from datetime import datetime
-        today = datetime.now().strftime('%Y-%m-%d')
+        # SAUVEGARDER les prédictions dans matches.json pour les conserver
+        try:
+            self.data_manager.save_predictions(all_predictions)
+            print(f">> {len(all_predictions)} predictions sauvegardees")
+        except Exception as e:
+            print(f">> ERREUR sauvegarde predictions: {e}")
         
-        predictions = []
-        for pred in all_predictions:
-            match_date = pred['match_data'].get('date', '')[:10] if pred['match_data'].get('date') else None
-            if match_date == today:
-                predictions.append(pred)
-        
-        for pred in predictions:
-            match = pred['match_data']
-            match_str = f"{match['equipe_domicile']} vs {match['equipe_exterieur']}"
-            prediction = pred['prediction']
-            pred_result = prediction.get('prediction', 'N/A')
-            confidence = prediction.get('confidence', 0)
-            confidence_str = f"{confidence:.1%}"
-            
-            # Déterminer le statut du match
-            score_str = "-"
-            result_str = "-"
-            is_in_progress = False
-            is_finished = False
-            
-            # LOGIQUE CORRIGÉE pour détecter le statut
-            # 1. Match EN COURS : a un score ET completed = False
-            if match.get('score_domicile') is not None and match.get('score_exterieur') is not None:
-                score_domicile = match.get('score_domicile', 0)
-                score_exterieur = match.get('score_exterieur', 0)
-                
-                # Vérifier si le match est terminé ou en cours
-                if match.get('completed') == False:
-                    # EN COURS
-                    is_in_progress = True
-                    score_str = f"{score_domicile}-{score_exterieur} 🔴 LIVE"
-                    result_str = "🔴 EN COURS"
-                else:
-                    # TERMINÉ (a un score et completed = True)
-                    is_finished = True
-                    score_str = f"{score_domicile}-{score_exterieur}"
-                    
-                    # Calculer le résultat si pas déjà fait
-                    if not pred.get('resultat_reel'):
-                        if score_domicile > score_exterieur:
-                            resultat_calcule = 'D'
-                        elif score_domicile < score_exterieur:
-                            resultat_calcule = 'E'
-                        else:
-                            resultat_calcule = 'N'
-                        
-                        resultat_mapping = {'D': 'Domicile', 'N': 'Nul', 'E': 'Extérieur'}
-                        result_str = resultat_mapping.get(resultat_calcule, '-')
-            
-            # Si pred.resultat_reel existe, c'est que c'est TERMINÉ
-            if pred.get('resultat_reel'):
-                is_finished = True
-                is_in_progress = False
-                score_domicile = pred.get('score_domicile', 0)
-                score_exterieur = pred.get('score_exterieur', 0)
-                score_str = f"{score_domicile}-{score_exterieur}"
-                
-                resultat_mapping = {'D': 'Domicile', 'N': 'Nul', 'E': 'Extérieur'}
-                result_str = resultat_mapping.get(pred.get('resultat_reel'), pred.get('resultat_reel', '-'))
-            
-            # Déterminer le tag de couleur
-            if is_in_progress:
-                # Match EN COURS = ORANGE VIF
-                tag = 'match_in_progress'
-            elif is_finished and pred.get('prediction_correcte') is not None:
-                # Match TERMINÉ avec résultat
-                tag = 'prediction_correct' if pred.get('prediction_correcte') else 'prediction_incorrect'
-            else:
-                # Match À VENIR (pas encore commencé)
-                best_bet = pred.get('best_bet')
-                if best_bet:
-                    ev = best_bet['valeur_attendue']
-                    tag = 'upcoming_high' if ev > 0.15 else 'upcoming_medium' if ev > 0.05 else 'upcoming_low'
-                else:
-                    tag = 'upcoming_low'
-            
-            # Gérer le pari recommandé
-            best_bet = pred.get('best_bet')
-            if best_bet:
-                bet_type = {'D': 'Domicile', 'N': 'Nul', 'E': 'Extérieur'}[best_bet['type']]
-                cote = f"{best_bet['cote']:.2f}"
-                ev = best_bet['valeur_attendue']
-                ev_str = f"{ev:.1%}"
-            else:
-                bet_type, cote, ev_str = "Aucun", "-", "-"
-            
-            date_str = match.get('date', 'N/A')[:10] if match.get('date') else 'N/A'
-            bookmaker = ', '.join(match.get('bookmakers', {}).get('home', [])[:1]) or 'N/A'
-            
-            self.predictions_tree.insert("", tk.END, values=(
-                match_str, match.get('competition', 'N/A'), date_str, pred_result,
-                confidence_str, score_str, result_str, bet_type, cote, ev_str, bookmaker
-            ), tags=(tag,))
+        # Utiliser filter_predictions pour afficher (évite la duplication de code)
+        self.filter_predictions()
     
     def refresh_history(self):
         for item in self.history_tree.get_children():
@@ -1620,7 +1925,19 @@ class ModernBettingBot:
             match_str = f"{match['equipe_domicile']} vs {match['equipe_exterieur']}"
             result = match.get('resultat', 'N/A')
             score = f"{match.get('score_domicile', 0)}-{match.get('score_exterieur', 0)}"
-            date_str = match.get('date', 'N/A')[:10] if match.get('date') else 'N/A'
+            
+            # Formater la date avec l'HEURE (heure de Paris)
+            date_raw = match.get('date', '')
+            if date_raw:
+                try:
+                    from datetime import datetime, timedelta
+                    dt_utc = datetime.fromisoformat(date_raw.replace('Z', '+00:00'))
+                    dt_paris = dt_utc + timedelta(hours=1)
+                    date_str = dt_paris.strftime('%d/%m %H:%M')
+                except:
+                    date_str = date_raw[:10]
+            else:
+                date_str = 'N/A'
             cote = match.get('cote_domicile', 1.0) if result == 'D' else (match.get('cote_nul', 1.0) if result == 'N' else match.get('cote_exterieur', 1.0))
             gain = f"{cote:.2f}x" if result else "-"
             self.history_tree.insert("", tk.END, values=(
@@ -1714,7 +2031,7 @@ class ModernBettingBot:
                 
                 if self.live_refresh_count % 5 == 0:
                     # Tous les 5 cycles (5 min) : Refresh complet avec ESPN + OpenLigaDB
-                    print(f"\n🔄 Refresh complet (cycle {self.live_refresh_count})")
+                    print(f"\n>> Refresh complet (cycle {self.live_refresh_count})")
                     all_scores = self.auto_fetcher.get_all_scores_auto(days_back=3, force_refresh=True)
                     
                     # Sauvegarder dans le cache
@@ -1939,7 +2256,7 @@ class ModernBettingBot:
                     print(f"Erreur The Odds API: {str(e)}")
                 
                 # MÉTHODE 2: Utiliser le ScoreFetcher (APIs gratuites)
-                print("\n🔄 Utilisation des sources gratuites alternatives...")
+                print("\n>> Utilisation des sources gratuites alternatives...")
                 try:
                     # Récupérer les scores depuis les sources gratuites
                     free_results = self.score_fetcher.get_all_scores(days_back=10)
@@ -1949,7 +2266,7 @@ class ModernBettingBot:
                         # Mettre à jour les résultats
                         update_stats = self.data_manager.update_match_results(free_results)
                         total_updated += update_stats.get('updated_count', 0)
-                        print(f"✅ {update_stats.get('updated_count', 0)} matchs mis à jour via sources gratuites")
+                        print(f">> {update_stats.get('updated_count', 0)} matchs mis a jour via sources gratuites")
                 except Exception as e:
                     error_msg = f"Sources gratuites: {str(e)}"
                     error_messages.append(error_msg)
@@ -2350,16 +2667,111 @@ class ModernBettingBot:
                 bg=self.COLORS['bg_card'], fg=self.COLORS['text_primary'],
                 pady=10).pack()
         
+        # Barre de recherche
+        search_frame = tk.Frame(details_window, bg=self.COLORS['bg_card'])
+        search_frame.pack(fill=tk.X, padx=20, pady=(10, 10))
+        
+        tk.Label(search_frame, text="🔍 Rechercher une équipe:",
+                bg=self.COLORS['bg_card'], fg=self.COLORS['text_primary'],
+                font=('Segoe UI', 10, 'bold')).pack(side=tk.LEFT, padx=(0, 10))
+        
+        search_entry = tk.Entry(search_frame, font=('Segoe UI', 10), width=30,
+                               bg='#334155', fg='white', insertbackground='white')
+        search_entry.pack(side=tk.LEFT, padx=5)
+        
+        def filter_matches(*args):
+            """Filtre les matchs en fonction de la recherche."""
+            search_term = search_entry.get().lower()
+            
+            # Vider le tableau
+            for item in details_tree.get_children():
+                details_tree.delete(item)
+            
+            # Remplir avec les matchs filtrés
+            for pred in archive['predictions']:
+                match_name = f"{pred.get('equipe_domicile', '?')} vs {pred.get('equipe_exterieur', '?')}"
+                
+                # Filtrer par nom d'équipe
+                if search_term and search_term not in match_name.lower():
+                    continue
+                
+                competition = pred.get('competition', '-')
+                
+                # Cotes
+                cote_d = pred.get('cote_domicile', '-')
+                cote_n = pred.get('cote_nul', '-')
+                cote_e = pred.get('cote_exterieur', '-')
+                cotes_str = f"{cote_d} - {cote_n} - {cote_e}"
+                
+                # Prédiction
+                best_bet = pred.get('best_bet', {})
+                if best_bet:
+                    pari = best_bet.get('pari', '-')
+                    if pari == 'D':
+                        prediction = '🏠 D'
+                    elif pari == 'N':
+                        prediction = '🤝 N'
+                    elif pari == 'E':
+                        prediction = '✈️ E'
+                    else:
+                        prediction = pari
+                    
+                    ev = best_bet.get('valeur_attendue', 0)
+                    ev_str = f"{ev*100:.1f}%" if ev else "-"
+                else:
+                    prediction = '-'
+                    ev_str = '-'
+                
+                # Résultat
+                resultat = pred.get('resultat')
+                if resultat == 'D':
+                    resultat_str = '🏠 D'
+                elif resultat == 'N':
+                    resultat_str = '🤝 N'
+                elif resultat == 'E':
+                    resultat_str = '✈️ E'
+                else:
+                    resultat_str = '-'
+                
+                # Score
+                if pred.get('score_domicile') is not None and pred.get('score_exterieur') is not None:
+                    score = f"{pred['score_domicile']} - {pred['score_exterieur']}"
+                else:
+                    score = '-'
+                
+                # Vérification
+                is_correct = pred.get('prediction_correcte')
+                check = "✅" if is_correct else ("❌" if is_correct == False else "-")
+                
+                # Tag de couleur
+                if is_correct is True:
+                    tag = 'correct'
+                elif is_correct is False:
+                    tag = 'incorrect'
+                else:
+                    tag = 'pending'
+                
+                details_tree.insert("", tk.END, values=(
+                    match_name, competition, cotes_str, prediction, ev_str, resultat_str, score, check
+                ), tags=(tag,))
+        
+        search_entry.bind('<KeyRelease>', filter_matches)
+        
+        tk.Button(search_frame, text="❌ Effacer", 
+                 command=lambda: [search_entry.delete(0, tk.END), filter_matches()],
+                 bg=self.COLORS['danger'], fg='white', font=('Segoe UI', 9),
+                 relief=tk.FLAT, padx=15, pady=5, cursor='hand2').pack(side=tk.LEFT, padx=5)
+        
         # Tableau des matchs
         table_frame = tk.Frame(details_window, bg=self.COLORS['bg_card'])
         table_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=(0, 20))
         
-        columns = ("Match", "Compétition", "Prédiction", "Résultat", "Score", "✓")
+        columns = ("Match", "Compétition", "Cotes (D-N-E)", "Prédiction", "EV%", "Résultat", "Score", "✓")
         details_tree = ttk.Treeview(table_frame, columns=columns, show="headings",
                                    style="Modern.Treeview", height=20)
         
-        col_widths = {"Match": 250, "Compétition": 180, "Prédiction": 120,
-                     "Résultat": 120, "Score": 100, "✓": 60}
+        col_widths = {"Match": 220, "Compétition": 150, "Cotes (D-N-E)": 110, 
+                     "Prédiction": 80, "EV%": 70, "Résultat": 70, "Score": 80, "✓": 50}
         
         for col in columns:
             details_tree.heading(col, text=col)
@@ -2376,30 +2788,367 @@ class ModernBettingBot:
         details_tree.tag_configure('incorrect', background='#ef4444', foreground='white')
         details_tree.tag_configure('pending', background='#94a3b8', foreground='white')
         
-        # Remplir le tableau
-        for pred in archive['predictions']:
-            match_name = f"{pred['equipe_domicile']} vs {pred['equipe_exterieure']}"
-            competition = pred.get('competition', '-')
-            
-            best_bet = pred.get('best_bet', {})
-            prediction = best_bet.get('pari', '-') if best_bet else '-'
-            
-            resultat = pred.get('resultat', '-')
-            score = pred.get('score', '-')
-            
-            is_correct = pred.get('prediction_correcte')
-            check = "✅" if is_correct else ("❌" if is_correct == False else "-")
-            
-            tag = 'correct' if is_correct else ('incorrect' if is_correct == False else 'pending')
-            
-            details_tree.insert("", tk.END, values=(
-                match_name, competition, prediction, resultat, score, check
-            ), tags=(tag,))
+        # Remplir initialement le tableau (appeler filter_matches sans recherche)
+        filter_matches()
         
         # Bouton fermer
         tk.Button(details_window, text="Fermer", command=details_window.destroy,
                  bg=self.COLORS['danger'], fg='white', font=('Segoe UI', 10, 'bold'),
                  relief=tk.FLAT, padx=30, pady=10, cursor='hand2').pack(pady=(0, 20))
+
+
+    def load_matches_for_combo(self):
+        """Charge les matchs d'aujourd'hui pour créer un combiné."""
+        # Vider le tableau
+        for item in self.combo_matches_tree.get_children():
+            self.combo_matches_tree.delete(item)
+        
+        # Récupérer les prédictions d'aujourd'hui
+        all_predictions = self.predictor.get_all_predictions_with_results()
+        
+        from datetime import datetime
+        today = datetime.now().strftime('%Y-%m-%d')
+        
+        today_predictions = [p for p in all_predictions 
+                            if p['match_data'].get('date', '')[:10] == today]
+        
+        # Trier par heure
+        today_predictions.sort(key=lambda p: p['match_data'].get('date', ''))
+        
+        # Remplir le tableau avec checkboxes
+        for pred in today_predictions:
+            match = pred['match_data']
+            match_name = f"{match['equipe_domicile']} vs {match['equipe_exterieur']}"
+            competition = match.get('competition', 'N/A')
+            prediction_result = pred['prediction'].get('prediction', 'N/A')
+            
+            # Récupérer la cote selon la prédiction
+            if prediction_result == 'D':
+                cote = match.get('cote_domicile', 0)
+            elif prediction_result == 'N':
+                cote = match.get('cote_nul', 0)
+            elif prediction_result == 'E':
+                cote = match.get('cote_exterieur', 0)
+            else:
+                cote = 0
+            
+            # Formater l'heure
+            date_raw = match.get('date', '')
+            if date_raw:
+                try:
+                    from datetime import datetime, timedelta
+                    dt_utc = datetime.fromisoformat(date_raw.replace('Z', '+00:00'))
+                    dt_paris = dt_utc + timedelta(hours=1)
+                    heure = dt_paris.strftime('%H:%M')
+                except:
+                    heure = 'N/A'
+            else:
+                heure = 'N/A'
+            
+            # Insérer avec checkbox (utiliser tags pour stocker les données)
+            item_id = self.combo_matches_tree.insert("", tk.END, values=(
+                "☐", match_name, competition, prediction_result, f"{cote:.2f}", heure
+            ))
+            
+            # Stocker les données du match dans le tree
+            self.combo_matches_tree.item(item_id, tags=(str(match.get('id')), str(cote), prediction_result))
+        
+        # Bind pour toggle checkbox
+        self.combo_matches_tree.bind('<Button-1>', self.toggle_combo_checkbox)
+        
+        self.status_label.config(text=f"✅ {len(today_predictions)} matchs chargés pour combinés")
+    
+    def toggle_combo_checkbox(self, event):
+        """Toggle la sélection d'un match pour le combiné."""
+        region = self.combo_matches_tree.identify_region(event.x, event.y)
+        if region == "cell":
+            item = self.combo_matches_tree.identify_row(event.y)
+            col = self.combo_matches_tree.identify_column(event.x)
+            
+            if item and col == '#1':  # Colonne checkbox
+                # Toggle la checkbox
+                values = list(self.combo_matches_tree.item(item)['values'])
+                if values[0] == "☐":
+                    values[0] = "☑"
+                    # Ajouter à la sélection
+                    tags = self.combo_matches_tree.item(item)['tags']
+                    match_id = int(tags[0]) if tags else 0
+                    cote = float(tags[1]) if len(tags) > 1 else 0
+                    prediction = tags[2] if len(tags) > 2 else 'N/A'
+                    
+                    self.selected_combo_matches.append({
+                        'id': match_id,
+                        'match': values[1],
+                        'cote': cote,
+                        'prediction': prediction
+                    })
+                else:
+                    values[0] = "☐"
+                    # Retirer de la sélection
+                    tags = self.combo_matches_tree.item(item)['tags']
+                    match_id = int(tags[0]) if tags else 0
+                    self.selected_combo_matches = [m for m in self.selected_combo_matches if m['id'] != match_id]
+                
+                self.combo_matches_tree.item(item, values=values)
+                self.update_combo_stats()
+    
+    def update_combo_stats(self):
+        """Met à jour les statistiques du combiné en cours."""
+        count = len(self.selected_combo_matches)
+        
+        # Calculer la cote totale (produit des cotes)
+        total_odds = 1.0
+        for match in self.selected_combo_matches:
+            total_odds *= match['cote']
+        
+        # Récupérer la mise
+        try:
+            stake = float(self.combo_stake_entry.get() or 0)
+        except:
+            stake = 0
+        
+        # Calculer le gain potentiel
+        potential_win = stake * total_odds if total_odds > 0 else 0
+        
+        # Mettre à jour les cartes
+        if hasattr(self, 'metric_combo_count'):
+            self.metric_combo_count.config(text=str(count))
+        
+        if hasattr(self, 'metric_combo_odds'):
+            self.metric_combo_odds.config(text=f"{total_odds:.2f}")
+        
+        if hasattr(self, 'metric_combo_stake'):
+            self.metric_combo_stake.config(text=f"{stake:.0f}€")
+        
+        if hasattr(self, 'metric_combo_win'):
+            self.metric_combo_win.config(text=f"{potential_win:.2f}€")
+    
+    def create_combo_bet(self):
+        """Crée un combiné avec les matchs sélectionnés."""
+        if len(self.selected_combo_matches) < 2:
+            messagebox.showwarning("Attention", "Sélectionnez au moins 2 matchs pour créer un combiné !")
+            return
+        
+        count = len(self.selected_combo_matches)
+        total_odds = 1.0
+        for match in self.selected_combo_matches:
+            total_odds *= match['cote']
+        
+        try:
+            stake = float(self.combo_stake_entry.get() or 0)
+        except:
+            stake = 0
+        
+        potential_win = stake * total_odds
+        
+        # Afficher récapitulatif
+        matches_list = "\n".join([f"• {m['match']} → {m['prediction']} @ {m['cote']:.2f}" 
+                                 for m in self.selected_combo_matches])
+        
+        response = messagebox.askyesno(
+            "💰 Confirmer le Combiné",
+            f"🎯 Combiné de {count} matchs\n\n"
+            f"Matchs:\n{matches_list}\n\n"
+            f"💰 Cote totale: {total_odds:.2f}\n"
+            f"💵 Mise: {stake:.2f}€\n"
+            f"🏆 Gain potentiel: {potential_win:.2f}€\n\n"
+            f"Créer ce combiné ?"
+        )
+        
+        if response:
+            # Réinitialiser la sélection
+            self.selected_combo_matches = []
+            self.update_combo_stats()
+            self.load_matches_for_combo()  # Recharger pour désélectionner
+            
+            messagebox.showinfo("✅ Succès", f"Combiné créé !\n\n{count} matchs • Cote {total_odds:.2f}")
+    
+    def generate_best_combo(self):
+        """Génère automatiquement le meilleur combiné basé sur la confiance."""
+        # Récupérer les prédictions d'aujourd'hui
+        all_predictions = self.predictor.get_all_predictions_with_results()
+        
+        from datetime import datetime
+        today = datetime.now().strftime('%Y-%m-%d')
+        
+        today_predictions = [p for p in all_predictions 
+                            if p['match_data'].get('date', '')[:10] == today]
+        
+        if not today_predictions:
+            messagebox.showwarning("Attention", "Aucun match disponible aujourd'hui !")
+            return
+        
+        # Filtrer les matchs avec TRÈS haute confiance (>= 65%)
+        high_confidence = [p for p in today_predictions 
+                          if p['prediction'].get('confidence', 0) >= 0.65]
+        
+        # Si pas assez de matchs haute confiance, baisser à 60%
+        if len(high_confidence) < 2:
+            high_confidence = [p for p in today_predictions 
+                              if p['prediction'].get('confidence', 0) >= 0.60]
+        
+        # Si toujours pas assez, prendre les 2-3 meilleurs
+        if len(high_confidence) < 2:
+            high_confidence = sorted(today_predictions, 
+                                    key=lambda p: p['prediction'].get('confidence', 0), 
+                                    reverse=True)[:3]
+        
+        # Limiter à 2-3 matchs MAXIMUM pour maximiser les chances
+        # Moins de matchs = Plus de chances de gagner !
+        best_matches = high_confidence[:min(3, len(high_confidence))]
+        
+        # Calculer la probabilité de réussite du combiné
+        prob_total = 1.0
+        total_odds = 1.0
+        for pred in best_matches:
+            prob_total *= pred['prediction'].get('confidence', 0.5)
+            match = pred['match_data']
+            prediction_result = pred['prediction'].get('prediction', 'D')
+            
+            if prediction_result == 'D':
+                cote = match.get('cote_domicile', 1.0)
+            elif prediction_result == 'N':
+                cote = match.get('cote_nul', 1.0)
+            else:
+                cote = match.get('cote_exterieur', 1.0)
+            
+            total_odds *= cote
+        
+        # Afficher le récapitulatif
+        matches_list = "\n".join([
+            f"• {p['match_data']['equipe_domicile']} vs {p['match_data']['equipe_exterieur']}\n"
+            f"  → {p['prediction'].get('prediction')} @ {p['prediction'].get('confidence', 0):.1%} confiance"
+            for p in best_matches
+        ])
+        
+        # Calculer le gain potentiel avec mise par défaut
+        default_stake = 10.0
+        potential_win = default_stake * total_odds
+        expected_value = potential_win * prob_total
+        
+        response = messagebox.askyesno(
+            "🤖 Meilleur Combiné Généré - SÉCURITÉ MAXIMALE",
+            f"🛡️ STRATÉGIE SÉCURISÉE\n\n"
+            f"🎯 {len(best_matches)} matchs sélectionnés (optimal)\n"
+            f"✅ Probabilité de réussite: {prob_total:.1%}\n"
+            f"💰 Cote totale: {total_odds:.2f}\n\n"
+            f"💵 Avec 10€ de mise:\n"
+            f"   • Gain si tout passe: {potential_win:.2f}€\n"
+            f"   • Espérance mathématique: {expected_value:.2f}€\n\n"
+            f"📋 Matchs:\n{matches_list}\n\n"
+            f"⚠️ Moins de matchs = Plus de chances de gagner !\n\n"
+            f"Charger ce combiné ?"
+        )
+        
+        if response:
+            # Charger les matchs
+            self.load_matches_for_combo()
+            
+            # Sélectionner automatiquement les meilleurs matchs
+            self.selected_combo_matches = []
+            
+            for item in self.combo_matches_tree.get_children():
+                tags = self.combo_matches_tree.item(item)['tags']
+                match_id = int(tags[0]) if tags else 0
+                
+                # Vérifier si ce match est dans les meilleurs
+                for pred in best_matches:
+                    if pred['match_data'].get('id') == match_id:
+                        # Cocher le match
+                        values = list(self.combo_matches_tree.item(item)['values'])
+                        values[0] = "☑"
+                        self.combo_matches_tree.item(item, values=values)
+                        
+                        # Ajouter à la sélection
+                        cote = float(tags[1]) if len(tags) > 1 else 0
+                        prediction = tags[2] if len(tags) > 2 else 'N/A'
+                        
+                        self.selected_combo_matches.append({
+                            'id': match_id,
+                            'match': values[1],
+                            'cote': cote,
+                            'prediction': prediction
+                        })
+                        break
+            
+            # Mettre à jour les stats
+            self.update_combo_stats()
+            
+            messagebox.showinfo("✅ Succès", 
+                              f"Meilleur combiné chargé !\n\n"
+                              f"🎯 {len(best_matches)} matchs\n"
+                              f"💰 Cote: {total_odds:.2f}\n"
+                              f"✅ Probabilité: {prob_total:.1%}")
+    
+    def save_combo(self):
+        """Sauvegarde le combiné actuel."""
+        if len(self.selected_combo_matches) < 2:
+            messagebox.showwarning("Attention", "Sélectionnez au moins 2 matchs !")
+            return
+        
+        # Récupérer la mise
+        try:
+            stake = float(self.combo_stake_entry.get() or 10)
+        except:
+            stake = 10.0
+        
+        # Sauvegarder via ComboManager
+        combo = self.combo_manager.add_combo(self.selected_combo_matches, stake)
+        
+        # Réinitialiser
+        self.selected_combo_matches = []
+        self.update_combo_stats()
+        self.load_matches_for_combo()
+        
+        # Recharger la liste des combinés sauvegardés
+        self.refresh_saved_combos()
+        
+        messagebox.showinfo(
+            "💾 Combiné Sauvegardé",
+            f"✅ Combiné #{combo['id']} sauvegardé !\n\n"
+            f"🎯 {combo['nb_matches']} matchs\n"
+            f"💰 Cote totale: {combo['cote_totale']}\n"
+            f"💵 Mise: {combo['mise']}€\n"
+            f"🏆 Gain potentiel: {combo['gain_potentiel']}€"
+        )
+    
+    def refresh_saved_combos(self):
+        """Rafraîchit l'affichage des combinés sauvegardés."""
+        # Vider le tableau
+        for item in self.saved_combos_tree.get_children():
+            self.saved_combos_tree.delete(item)
+        
+        # Charger les combinés
+        combos = self.combo_manager.get_all_combos()
+        
+        # Remplir le tableau
+        for combo in combos:
+            date = combo['date_creation'][:10] if combo.get('date_creation') else 'N/A'
+            
+            # Tag de couleur selon statut
+            statut = combo.get('statut', 'En cours')
+            if statut == 'Gagné':
+                tag = 'won'
+            elif statut == 'Perdu':
+                tag = 'lost'
+            else:
+                tag = 'pending'
+            
+            # Afficher le statut avec détails
+            nb_correct = combo.get('nb_correct', 0)
+            nb_incorrect = combo.get('nb_incorrect', 0)
+            nb_total = combo.get('nb_matches', 0)
+            statut_str = f"{statut} ({nb_correct}/{nb_total})"
+            
+            self.saved_combos_tree.insert("", tk.END, values=(
+                combo['id'],
+                date,
+                combo['nb_matches'],
+                f"{combo['cote_totale']:.2f}",
+                f"{combo['mise']:.2f}€",
+                f"{combo['gain_potentiel']:.2f}€",
+                statut_str
+            ), tags=(tag,))
 
 
 def main():

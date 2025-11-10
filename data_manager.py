@@ -194,6 +194,52 @@ class DataManager:
             'total_cached': len(cache)
         }
     
+    def save_predictions(self, predictions: List[Dict]):
+        """Sauvegarde les prédictions dans les matchs correspondants.
+        
+        Args:
+            predictions: Liste des prédictions avec match_data et best_bet
+        """
+        matches = self._load_json(self.matches_file)
+        
+        # Créer un dict des prédictions par id (l'ID est dans match_data)
+        predictions_by_id = {}
+        for p in predictions:
+            match_data = p.get('match_data', {})
+            match_id = match_data.get('id')
+            if match_id:
+                predictions_by_id[match_id] = p
+        
+        # Mettre à jour les matchs avec les prédictions
+        for match in matches:
+            match_id = match.get('id')
+            if match_id in predictions_by_id:
+                pred = predictions_by_id[match_id]
+                
+                # Convertir best_bet au format 'pari' (pas 'type')
+                best_bet = pred.get('best_bet')
+                if best_bet:
+                    # Convertir 'type' en 'pari' pour compatibilité
+                    match['best_bet'] = {
+                        'pari': best_bet.get('type', 'D'),
+                        'cote': best_bet.get('cote', 0),
+                        'probabilite': best_bet.get('probabilite', 0),
+                        'valeur_attendue': best_bet.get('valeur_attendue', 0),
+                        'confiance': best_bet.get('confiance', 0)
+                    }
+                
+                match['prediction'] = pred.get('prediction')
+                
+                # Vérifier si la prédiction est correcte (si le match est terminé)
+                if match.get('resultat') and match.get('completed'):
+                    best_bet = match.get('best_bet')
+                    if best_bet:
+                        match['prediction_correcte'] = (
+                            best_bet.get('pari') == match['resultat']
+                        )
+        
+        self._save_json(self.matches_file, matches)
+    
     def get_api_cache(self) -> List[Dict]:
         """Récupère toutes les données du cache API.
         

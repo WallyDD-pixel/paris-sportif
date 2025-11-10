@@ -44,43 +44,41 @@ class Predictor:
         ev_n = prediction['N'] * cote_n - 1
         ev_e = prediction['E'] * cote_e - 1
         
-        # Recommandation basée sur la valeur attendue et la confiance
-        recommendations = []
-        
-        if ev_d > 0.1 and prediction['D'] > 0.4:
-            recommendations.append({
+        # TOUJOURS créer les 3 options pour avoir les cotes dans le Dashboard
+        all_options = [
+            {
                 'type': 'D',
                 'cote': cote_d,
                 'probabilite': prediction['D'],
                 'valeur_attendue': ev_d,
                 'confiance': prediction['confidence']
-            })
-        
-        if ev_n > 0.1 and prediction['N'] > 0.25:
-            recommendations.append({
+            },
+            {
                 'type': 'N',
                 'cote': cote_n,
                 'probabilite': prediction['N'],
                 'valeur_attendue': ev_n,
                 'confiance': prediction['confidence']
-            })
-        
-        if ev_e > 0.1 and prediction['E'] > 0.4:
-            recommendations.append({
+            },
+            {
                 'type': 'E',
                 'cote': cote_e,
                 'probabilite': prediction['E'],
                 'valeur_attendue': ev_e,
                 'confiance': prediction['confidence']
-            })
+            }
+        ]
         
         # Trier par valeur attendue
-        recommendations.sort(key=lambda x: x['valeur_attendue'], reverse=True)
+        all_options.sort(key=lambda x: x['valeur_attendue'], reverse=True)
+        
+        # Recommandations STRICTES (seulement EV > 0.1)
+        recommendations = [opt for opt in all_options if opt['valeur_attendue'] > 0.1]
         
         return {
             'prediction': prediction,
             'recommendations': recommendations,
-            'best_bet': recommendations[0] if recommendations else None,
+            'best_bet': all_options[0],  # TOUJOURS le meilleur, même si EV < 0.1
             'match_data': match_data
         }
     
